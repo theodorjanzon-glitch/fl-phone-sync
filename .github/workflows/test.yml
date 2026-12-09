@@ -60,14 +60,18 @@ jobs:
         if: runner.os == 'macOS'
         run: bash mac/make_dmg.sh "dist/FL-Phone-Sync-test-${{ matrix.os }}.dmg"
 
+      # screenshots and test disk images are extras for looking at; a network blip uploading them
+      # shouldn't fail a run whose tests passed
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: screenshots-${{ matrix.os }}
           path: screenshots
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
+        continue-on-error: true
         with:
           name: test-dmg-${{ matrix.os }}
           path: desktop/dist/*.dmg
