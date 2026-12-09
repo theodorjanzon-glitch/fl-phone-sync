@@ -7,6 +7,7 @@ small high-quality file and uploads it to the user's Google Drive.
 import hashlib
 import json
 import os
+import plistlib
 import queue
 import re
 import shutil
@@ -37,6 +38,7 @@ SETTLE_SECONDS = 20        # wait this long after the last save before acting
 RESCAN_SECONDS = 300       # full folder rescan as a safety net
 RENDER_TIMEOUT = 30 * 60   # give up on a render after 30 minutes
 FIRST_AUDIO_TIMEOUT = 5 * 60  # FL opened but never started writing audio -> command-line render unsupported
+RENDER_STALL_SECONDS = 90  # FL normally quits when done; if it stays open, a WAV unchanged this long is finished
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WIN else 0
 
 QUALITY = {
@@ -76,6 +78,7 @@ CONF = config_dir()
 SETTINGS_FILE = CONF / "settings.json"
 STATE_FILE = CONF / "state.json"
 TOKEN_FILE = CONF / "token.json"
+OUTBOX = CONF / "outbox"   # encoded tracks waiting for upload, so a failed upload never needs a new render
 
 
 def app_dir() -> Path:
@@ -89,8 +92,9 @@ def client_config():
     for p in (app_dir() / "client_secret.json", CONF / "client_secret.json"):
         if p.exists():
             return json.loads(p.read_text(encoding="utf-8"))
-    if config.GOOGLE_DESKTOP_CLIENT_ID.startswith("PASTE_"):
-        return None
+    cid = (config.GOOGLE_DESKTOP_CLIENT_ID or "").strip()
+    if not cid or cid.startswith("PASTE_") or not (config.GOOGLE_DESKTOP_CLIENT_SECRET or "").strip():
+        return None   # a build made before the Google keys were added to GitHub
     return {"installed": {
         "client_id": config.GOOGLE_DESKTOP_CLIENT_ID,
         "client_secret": config.GOOGLE_DESKTOP_CLIENT_SECRET,
@@ -116,13 +120,21 @@ def _launch_command():
     return [str(py), str(app_dir() / "flsync.py"), "--minimized"]
 
 
+def is_translocated() -> bool:
+    """macOS runs a downloaded app from a random read-only copy until it's moved to Applications."""
+    return IS_MAC and "/AppTranslocation/" in sys.executable
+
+
 def set_autostart(enabled: bool):
     """Start the app (minimized) when the user logs in to the computer."""
     cmd = _launch_command()
+    if enabled and is_translocated():
+        raise RuntimeError("Move FL Phone Sync to your Applications folder first, then open it from there.")
     if IS_WIN:
         import winreg
-        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                             r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
+        # CreateKeyEx also works on fresh accounts where the Run key doesn't exist yet
+        key = winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,
+                                 r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE)
         if enabled:
             winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(cmd))
         else:
@@ -133,15 +145,13 @@ def set_autostart(enabled: bool):
         winreg.CloseKey(key)
     elif IS_MAC:
         if enabled:
-            args = "".join(f"<string>{a}</string>" for a in cmd)
             MAC_AGENT.parent.mkdir(parents=True, exist_ok=True)
-            MAC_AGENT.write_text(
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                '<plist version="1.0"><dict><key>Label</key><string>com.flphonesync.agent</string>'
-                f'<key>ProgramArguments</key><array>{args}</array>'
-                '<key>RunAtLoad</key><true/></dict></plist>\n', encoding="utf-8")
+            MAC_AGENT.write_bytes(plistlib.dumps({
+                "Label": "com.flphonesync.agent",
+                "ProgramArguments": cmd,
+                "RunAtLoad": True,
+                "ProcessType": "Interactive",
+            }))
         else:
             MAC_AGENT.unlink(missing_ok=True)
     else:
@@ -185,10 +195,11 @@ def find_fl_exe() -> str:
                             found.append(d / exe)
                             break
     elif IS_MAC:
-        for app in Path("/Applications").glob("FL Studio*.app"):
-            exe = resolve_fl_exe(str(app))
-            if exe:
-                found.append(Path(exe))
+        for apps in (Path("/Applications"), Path.home() / "Applications"):
+            for app in apps.glob("FL Studio*.app"):
+                exe = resolve_fl_exe(str(app))
+                if exe:
+                    found.append(Path(exe))
     found.sort(key=lambda p: p.stat().st_mtime, reverse=True)  # newest install first
     return str(found[0]) if found else ""
 
@@ -198,12 +209,27 @@ def resolve_fl_exe(path: str) -> str:
     p = Path(path)
     if p.suffix == ".app" and p.is_dir():
         macos = p / "Contents" / "MacOS"
+        try:   # the bundle says which binary is the app (OsxFL for FL Studio)
+            main = plistlib.loads((p / "Contents" / "Info.plist").read_bytes()).get("CFBundleExecutable")
+            if main and (macos / main).is_file():
+                return str(macos / main)
+        except Exception:
+            pass
         if macos.is_dir():
             bins = [f for f in macos.iterdir() if f.is_file() and os.access(f, os.X_OK)]
-            bins.sort(key=lambda f: ("fl" not in f.name.lower(), f.name))
+            bins.sort(key=lambda f: (f.name.lower() != "osxfl", "fl" not in f.name.lower(), f.name))
             return str(bins[0]) if bins else ""
         return ""
     return str(p) if p.exists() else ""
+
+
+def render_command(exe: str, flp: Path) -> list:
+    """FL Studio's command-line renderer. Windows takes /switches plus the project file. FL for Mac takes
+    -switches (it reads anything starting with "/" as a file to open) and renders the projects in the
+    -F folder, so the project is staged alone in its own folder. Both write <project>.wav next to it."""
+    if IS_MAC:
+        return [exe, "-R", "-Ewav", f"-F{flp.parent}/"]
+    return [exe, "/R", "/Ewav", str(flp)]
 
 
 def fl_is_running() -> bool:
@@ -301,6 +327,7 @@ class Drive:
     offline_hint = "Sign in with Google to start syncing"
 
     def _creds(self, interactive: bool):
+        from google.auth.exceptions import RefreshError
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
@@ -313,8 +340,9 @@ class Drive:
         if creds and creds.expired and creds.refresh_token:
             try:
                 creds.refresh(Request())
-            except Exception:
-                creds = None
+            except RefreshError:
+                creds = None      # access was removed: needs a new sign-in
+            # no internet: the error goes up and the engine tries again a minute later
         if not creds or not creds.valid:
             if not interactive:
                 return None
@@ -345,7 +373,9 @@ class Drive:
     def _ensure_folder(self) -> str:
         q = (f"name='{DRIVE_FOLDER}' and mimeType='application/vnd.google-apps.folder' "
              "and trashed=false")
-        files = self.svc.files().list(q=q, spaces="drive", fields="files(id)").execute().get("files", [])
+        # oldest first, so every computer on the account uploads into the same folder
+        files = self.svc.files().list(q=q, spaces="drive", orderBy="createdTime",
+                                      fields="files(id)").execute().get("files", [])
         if files:
             return files[0]["id"]
         body = {"name": DRIVE_FOLDER, "mimeType": "application/vnd.google-apps.folder"}
@@ -619,47 +649,58 @@ class Engine:
         if time.time() - st.st_mtime < SETTLE_SECONDS - 1:   # still being saved
             self.schedule(p, "project", SETTLE_SECONDS)
             return
-        rec = self.state["projects"].setdefault(project_id(p), {})
+        pid = project_id(p)
+        rec = self.state["projects"].setdefault(pid, {})
         rec["path"] = str(p)
         h = file_hash(p)
         if h in (rec.get("renderedHash"), rec.get("failedHash")):
             rec["doneMtime"] = st.st_mtime        # saved, but nothing actually changed
             return
-        if fl_is_running() and not self.settings["render_while_open"]:
-            self.status("Waiting for FL Studio to close before rendering...")
-            self.schedule(p, "project", 30)
-            return
-        exe = resolve_fl_exe(self.settings.get("fl_exe", ""))
-        if not exe:
-            self.log("Set the FL Studio location in Settings to render projects.")
-            rec["failedHash"], rec["doneMtime"] = h, st.st_mtime
-            return
-        self.status(f"Rendering {p.stem}...")
-        self.log(f"Rendering {p.stem}")
-        try:
-            wav = self._render(exe, p)
-        except RenderUnsupported as e:
-            rec["failedHash"], rec["doneMtime"] = h, st.st_mtime
-            if IS_MAC:
-                self.settings["auto_render"] = False
-                self.save_settings()
-                self.log(f"{e} Automatic rendering doesn't seem to work with FL Studio on this Mac, so it's "
-                         f"turned off. Export your tracks from FL into {self.settings['export_folder']} "
-                         f"and they go to your phone.")
-                self.account(self.drive.email)      # lets the window refresh its settings
-                return
-            raise
-        except Exception:
-            rec["failedHash"], rec["doneMtime"] = h, st.st_mtime   # retry only after the next real change
-            raise
         q = self.settings["quality"]
-        out = self._encode(wav, q)
+        ready = OUTBOX / (pid + QUALITY[q]["ext"])
+        if not (rec.get("outboxHash") == h and rec.get("outboxQ") == q and ready.exists()):
+            if fl_is_running() and not self.settings["render_while_open"]:
+                self.status("Waiting for FL Studio to close before rendering...")
+                self.schedule(p, "project", 30)
+                return
+            exe = resolve_fl_exe(self.settings.get("fl_exe", ""))
+            if not exe:
+                self.log("Set the FL Studio location in Settings to render projects.")
+                rec["failedHash"], rec["doneMtime"] = h, st.st_mtime
+                return
+            self.status(f"Rendering {p.stem}...")
+            self.log(f"Rendering {p.stem}")
+            try:
+                wav = self._render(exe, p)
+                OUTBOX.mkdir(parents=True, exist_ok=True)
+                self._encode(wav, q, ready)
+            except RenderUnsupported as e:
+                rec["failedHash"], rec["doneMtime"] = h, st.st_mtime
+                if IS_MAC:
+                    self.settings["auto_render"] = False
+                    self.save_settings()
+                    self.log(f"{e} Automatic rendering doesn't seem to work with FL Studio on this Mac, so "
+                             f"it's turned off. Export your tracks from FL into "
+                             f"{self.settings['export_folder']} and they go to your phone.")
+                    self.account(self.drive.email)      # lets the window refresh its settings
+                    return
+                raise
+            except Exception:
+                rec["failedHash"], rec["doneMtime"] = h, st.st_mtime   # retry only after the next real change
+                raise
+            rec.update(outboxHash=h, outboxQ=q)
+            self._save_state()
+        # If the upload fails (offline, Drive hiccup) the encoded file stays in the outbox and the
+        # next check uploads it without opening FL Studio again.
         self.status(f"Uploading {p.stem}...")
-        fid = self.drive.upsert(out, QUALITY[q]["mime"], project_id(p), p.stem + QUALITY[q]["ext"],
+        size = ready.stat().st_size
+        fid = self.drive.upsert(ready, QUALITY[q]["mime"], pid, p.stem + QUALITY[q]["ext"],
                                 {"project": p.stem[:90], "saved": iso(st.st_mtime), "src": "render", "q": q},
                                 rec.get("driveId"))
-        rec.update(renderedHash=h, failedHash=None, doneMtime=st.st_mtime, driveId=fid, uploaded=iso(time.time()))
-        self.log(f"Uploaded {p.stem} ({out.stat().st_size / 1e6:.1f} MB)")
+        rec.update(renderedHash=h, failedHash=None, doneMtime=st.st_mtime, driveId=fid, uploaded=iso(time.time()),
+                   outboxHash=None)
+        ready.unlink(missing_ok=True)
+        self.log(f"Uploaded {p.stem} ({size / 1e6:.1f} MB)")
 
     def _process_export(self, p: Path):
         st = p.stat()
@@ -695,12 +736,15 @@ class Engine:
     def _render(self, exe: str, flp: Path) -> Path:
         work = safe_work_dir() / "render"
         shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
+        work.mkdir(parents=True, exist_ok=True)   # rmtree can leave it behind if a file was still locked
+        for leftover in work.iterdir():
+            if leftover.is_file():
+                leftover.unlink(missing_ok=True)
         safe = re.sub(r"[^A-Za-z0-9_-]", "_", flp.stem)[:60] or "project"
         tmp_flp = work / f"{safe}.flp"
         shutil.copy2(flp, tmp_flp)
         out = work / f"{safe}.wav"
-        proc = subprocess.Popen([exe, "/R", "/Ewav", str(tmp_flp)], cwd=str(work),
+        proc = subprocess.Popen(render_command(exe, tmp_flp), cwd=str(work),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         start, last_size, stable_since = time.time(), -1, None
         try:
@@ -712,12 +756,14 @@ class Engine:
                 if wavs:
                     out = wavs[0]
                     size = out.stat().st_size
-                    if size > 0 and size == last_size:
+                    if size > 1024 and size == last_size:
                         stable_since = stable_since or time.time()
-                        if exited or time.time() - stable_since > 15:
+                        if exited or time.time() - stable_since > RENDER_STALL_SECONDS:
                             break
                     else:
                         last_size, stable_since = size, None
+                    if exited and size <= 1024 and time.time() - start > 10:
+                        raise RuntimeError("FL Studio closed but the rendered file is empty.")
                 elif exited and time.time() - start > 10:
                     raise RenderUnsupported("FL Studio closed without producing audio.")
                 elif time.time() - start > FIRST_AUDIO_TIMEOUT:
@@ -733,9 +779,9 @@ class Engine:
                     proc.kill()
         return out
 
-    def _encode(self, src: Path, quality: str) -> Path:
+    def _encode(self, src: Path, quality: str, out: Path = None) -> Path:
         q = QUALITY[quality]
-        out = safe_work_dir() / ("upload" + q["ext"])
+        out = out or safe_work_dir() / ("upload" + q["ext"])
         out.unlink(missing_ok=True)
         cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error",
                "-i", str(src), "-vn", "-map_metadata", "-1", *q["args"], str(out)]

@@ -16,7 +16,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
-<script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 :root {
   --bg: #E6E9EF; --surface: #F6F7FA; --pad: #CBD1DC; --pad-edge: #B9C0CD;
@@ -82,8 +81,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .track .meta { grid-column: 1; color: var(--muted); font-size: 14px; display: flex; gap: 14px; }
 .track .side { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; gap: 10px; }
 .track .fresh { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.track .saved { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+.track .saved { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
 .track[aria-current="true"] .name { color: var(--accent); }
+.track.away { opacity: .45; }
 .empty { padding: 48px 4px; color: var(--muted); }
 .empty h2 { font: 600 22px var(--display); color: var(--text); margin: 0 0 8px; }
 
@@ -102,6 +102,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border-radius: 12px;
   background: var(--accent); color: var(--on-accent); font-weight: 500;
 }
+.welcome .fine, .fine { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 14px 0 0; max-width: 46ch; }
+.fine a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 /* pad grid (shared by art + player) */
 .pads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -164,9 +166,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .menu.open { display: flex; }
 .menu .card { width: 100%; max-width: 640px; margin: 0 auto; background: var(--surface); border-radius: 18px 18px 0 0;
   padding: 20px 18px calc(20px + env(safe-area-inset-bottom, 0px)); }
-.menu .who { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
-.menu .card button { display: block; width: 100%; text-align: left; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.menu .who { color: var(--muted); font-size: 14px; margin: 0 0 4px; }
+.menu .card button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.menu .card button .state { color: var(--accent); font-weight: 500; }
 .menu .card button.danger { color: var(--danger); border: 0; }
+.menu .storage { margin-bottom: 10px; }
 
 .toast {
   position: fixed; left: 50%; bottom: calc(110px + env(safe-area-inset-bottom, 0px)); z-index: 30;
@@ -188,7 +192,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   <section id="welcome" class="welcome" hidden>
     <div class="grid-art" aria-hidden="true"><div class="pads" id="artPads"></div></div>
     <h2>Your FL tracks, on your phone</h2>
-    <p id="welcomeText">Sign in with the same Google account on your computer and here. Every project you save in FL Studio shows up automatically.</p>
+    <p id="welcomeText">Sign in with the same Google account on your computer and here. Every project you save in FL Studio shows up automatically and is kept on this phone, so it plays without internet too.</p>
     <div class="cta">
       <button class="btn" id="signInBig">Sign in with Google</button>
     </div>
@@ -196,20 +200,22 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
       <h3>Get the computer app</h3>
       <p>It runs in the background and sends every FL save to your phone.</p>
       <div class="dl">
-        <a class="btn ghost" id="dlWin">Download for Windows</a>
         <a class="btn ghost" id="dlMac">Download for Mac</a>
+        <a class="btn ghost" id="dlWin">Download for Windows</a>
       </div>
+      <p class="fine"><a id="dlMacIntel">Mac with an Intel processor?</a> · Mac: open the download and drag the app into Applications. If macOS says it can't check the app, open System Settings → Privacy &amp; Security and click <b>Open Anyway</b>.</p>
     </div>
     <p id="setupNote" class="status" hidden></p>
+    <p class="fine"><a href="privacy.html">Privacy</a></p>
   </section>
 
   <section id="library" hidden>
     <header class="top">
       <h1>Tracks<span class="count" id="count"></span></h1>
-      <button class="avatar" id="avatar" aria-label="Account"></button>
+      <button class="avatar" id="avatar" aria-label="Account and storage"></button>
     </header>
     <div id="banner" class="banner" hidden>
-      <span>Sign in to check for new versions.</span>
+      <span>Sign in to get new tracks.</span>
       <button id="signInSmall">Sign in</button>
     </div>
     <div class="tools">
@@ -254,11 +260,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 </section>
 
 <div class="menu" id="menu">
-  <div class="card" role="dialog" aria-label="Account">
+  <div class="card" role="dialog" aria-label="Account and storage">
     <p class="who" id="who"></p>
-    <button id="refreshBtn">Check for new versions</button>
-    <button id="offlineAll">Save all tracks for offline</button>
-    <button id="signOut" class="danger">Sign out</button>
+    <p class="who storage" id="storageInfo"></p>
+    <button id="refreshBtn">Check for new tracks now</button>
+    <button id="keepAllBtn" role="switch" aria-checked="true"><span>Keep every track on this phone</span><span class="state" id="keepAllState">On</span></button>
+    <button id="switchAcct">Use another Google account</button>
+    <button id="signOut" class="danger">Sign out and remove tracks from this phone</button>
   </div>
 </div>
 
@@ -267,15 +275,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 
 <script>
 /* ------------------------------------------------------------------ setup --
-   Paste the Web client ID from Google Cloud (README step 3). */
-const CLIENT_ID = "PASTE_YOUR_WEB_CLIENT_ID.apps.googleusercontent.com";
+   The Web client ID from Google Cloud (README step 2). It isn't a secret: every visitor's browser
+   sees it. A GOOGLE_WEB_CLIENT_ID repository secret, if set, replaces it when publishing. */
+const CLIENT_ID = "769625232682-e5aq67699jqk9cjta8kgng4e7m6h78t6.apps.googleusercontent.com";
 const GITHUB_REPO = "YOUR-GITHUB-NAME/fl-phone-sync";   // where the computer app is released
-const DOWNLOAD_WINDOWS = `https://github.com/${GITHUB_REPO}/releases/latest/download/FL-Phone-Sync-Windows.exe`;
-const DOWNLOAD_MAC = `https://github.com/${GITHUB_REPO}/releases/latest/download/FL-Phone-Sync-Mac.zip`;
+const RELEASES = `https://github.com/${GITHUB_REPO}/releases/latest/download/`;
+const DOWNLOAD_WINDOWS = RELEASES + "FL-Phone-Sync-Windows.exe";
+const DOWNLOAD_MAC = RELEASES + "FL-Phone-Sync-Mac.dmg";
+const DOWNLOAD_MAC_INTEL = RELEASES + "FL-Phone-Sync-Mac-Intel.dmg";
 const SCOPES = "https://www.googleapis.com/auth/drive.file";
 const FOLDER_NAME = "FL Phone Sync";
 const AUDIO_CACHE = "flps-audio-v1";
 const API = "https://www.googleapis.com/drive/v3";
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+// Google sends the sign-in back here. It must be listed under "Authorized redirect URIs" (README step 2).
+const REDIRECT_URI = location.origin + location.pathname.replace(/index\.html$/, "");
+const HAS_KEYS = !!CLIENT_ID && !CLIENT_ID.startsWith("PASTE_");
+const SILENT_RETRY_MS = 10 * 60 * 1000;
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -286,6 +302,10 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const session = {
+  take(k) { try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v ? JSON.parse(v) : null; } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
 const state = {
@@ -298,59 +318,90 @@ const state = {
   current: null,      // track object
   rev: null,          // revision being played, or null for latest
   revisions: [],
-  offline: new Set(),
+  offline: new Set(), // "id:version" of every track saved on this phone
   loading: false,
 };
 let objectUrl = null;
+const keepAll = () => store.get("flps.keepAll", true);
 
 class AuthError extends Error { constructor() { super("auth"); } }
 
-/* ------------------------------------------------------------- google auth */
-let tokenClient = null, pending = null;
-function gisReady() {
-  return new Promise((resolve, reject) => {
-    const t0 = Date.now();
-    (function wait() {
-      if (window.google?.accounts?.oauth2) return resolve();
-      if (Date.now() - t0 > 10000) return reject(new Error("Google sign-in didn't load. Check your connection."));
-      setTimeout(wait, 100);
-    })();
-  });
+/* ------------------------------------------------------------- google auth
+   Redirect sign-in (OAuth token flow): works in every browser and in iPhone home-screen apps,
+   where pop-up sign-in windows don't come back. Google remembers the permission, so after the
+   first time the round trip takes about a second. */
+function randomState() {
+  const a = new Uint8Array(16); crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function requestToken() {
-  await gisReady();
-  if (!tokenClient) {
-    tokenClient = google.accounts.oauth2.initTokenClient({
-      client_id: CLIENT_ID, scope: SCOPES,
-      callback: (r) => {
-        if (r.error) return pending?.reject(new Error(r.error_description || r.error));
-        state.token = { value: r.access_token, exp: Date.now() + (r.expires_in - 60) * 1000 };
-        store.set("flps.token", state.token);
-        pending?.resolve();
-      },
-      error_callback: (e) => pending?.reject(new Error(e.type === "popup_closed" ? "Sign-in was closed." : "Sign-in failed.")),
-    });
-  }
-  return new Promise((resolve, reject) => {
-    pending = { resolve, reject };
-    tokenClient.requestAccessToken({ prompt: state.user ? "" : "select_account", login_hint: state.user?.emailAddress || "" });
+function startSignIn({ silent = false, choose = false } = {}) {
+  if (!HAS_KEYS) { toast("Setup needed: the Google client ID isn't added yet (README step 3)."); return; }
+  const st = randomState();
+  session.set("flps.oauth", { st, silent });
+  rememberPlayback();
+  const p = new URLSearchParams({
+    client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, response_type: "token",
+    scope: SCOPES, include_granted_scopes: "true", state: st,
   });
+  if (silent) p.set("prompt", "none");
+  else if (choose || !state.user) p.set("prompt", "select_account");
+  if (state.user?.emailAddress && !choose) p.set("login_hint", state.user.emailAddress);
+  location.assign(`${AUTH_URL}?${p}`);
 }
-const tokenValid = () => state.token && state.token.exp > Date.now();
+function takeAuthResponse() {
+  const raw = location.hash.length > 1 ? location.hash.slice(1) : location.search.slice(1);
+  if (!/(^|&)(access_token|error)=/.test(raw)) return null;
+  const r = new URLSearchParams(raw);
+  history.replaceState(null, "", REDIRECT_URI);            // keep the token out of the address bar
+  const req = session.take("flps.oauth");
+  if (!req || r.get("state") !== req.st) return { error: "mismatch", silent: false };
+  if (r.get("error")) return { error: r.get("error"), silent: req.silent };
+  if (!(r.get("scope") || "").includes("drive.file")) return { error: "noscope", silent: req.silent };
+  state.token = { value: r.get("access_token"), exp: Date.now() + (Number(r.get("expires_in")) || 3600) * 1000 - 60000 };
+  store.set("flps.token", state.token);
+  store.del("flps.needSignIn");
+  return { ok: true, silent: req.silent };
+}
+function handleAuthError({ error, silent }) {
+  if (silent) { store.set("flps.needSignIn", true); return; }   // the banner offers a normal sign-in
+  if (error === "access_denied") toast("Sign-in was cancelled.");
+  else if (error === "noscope") toast("FL Phone Sync needs access to its own Drive files. Sign in again and allow it.");
+  else toast(`Sign-in didn't work (${error}). Try again.`);
+}
+const tokenValid = () => !!state.token && state.token.exp > Date.now();
 
-async function signIn() {
-  if (CLIENT_ID.startsWith("PASTE_")) { toast("Add your Google client ID to index.html first (README step 3)."); return; }
-  try { await requestToken(); showLibrary(); await refresh(); }
-  catch (e) { toast(e.message); }
+async function reachable() {
+  if (!navigator.onLine) return false;
+  const c = new AbortController(); const timer = setTimeout(() => c.abort(), 4000);
+  try { await fetch("https://www.gstatic.com/generate_204", { mode: "no-cors", cache: "no-store", signal: c.signal }); return true; }
+  catch { return false; }
+  finally { clearTimeout(timer); }
 }
-function signOut() {
-  if (state.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.token.value, () => {});
-  ["flps.token", "flps.user", "flps.tracks", "flps.folder"].forEach(store.del);
-  Object.assign(state, { token: null, user: null, tracks: [] });
-  audio.pause(); state.current = null;
-  if ("caches" in window) caches.delete(AUDIO_CACHE);
+// On app start, renew an expired sign-in without asking (Google sends it straight back).
+async function trySilentSignIn() {
+  if (!HAS_KEYS || tokenValid() || !state.user || store.get("flps.needSignIn", false) || !audio.paused) return false;
+  if (Date.now() - store.get("flps.silentAt", 0) < SILENT_RETRY_MS) return false;
+  if (!(await reachable())) return false;
+  store.set("flps.silentAt", Date.now());
+  startSignIn({ silent: true });
+  return true;
+}
+function signIn(choose = false) { store.del("flps.needSignIn"); startSignIn({ choose }); }
+
+async function signOut() {
+  if (!confirm("Sign out and remove the tracks saved on this phone? They stay in your Google Drive.")) return;
+  await clearLibrary();
+  ["flps.token", "flps.user", "flps.needSignIn", "flps.silentAt"].forEach(store.del);
+  Object.assign(state, { token: null, user: null });
+  closeMenu(); route();
+}
+async function clearLibrary() {
+  audio.pause(); audio.removeAttribute("src"); audio.load();
+  Object.assign(state, { current: null, rev: null, revisions: [], tracks: [], seen: {} });
+  ["flps.tracks", "flps.seen"].forEach(store.del);
+  if ("caches" in window) await caches.delete(AUDIO_CACHE);
   state.offline.clear();
-  closeMenu(); $("mini").classList.remove("show"); route();
+  $("mini").classList.remove("show"); closeSheet();
 }
 
 /* ------------------------------------------------------------------ drive */
@@ -377,78 +428,132 @@ function toTrack(f) {
   };
 }
 
+let refreshing = false;
 async function refresh() {
   if (!tokenValid()) { renderAll(); return; }
-  setStatus("Checking Google Drive…");
+  if (refreshing) return;
+  refreshing = true;
+  setStatus("Checking for new tracks…");
   try {
-    if (!state.user) {
-      state.user = (await api("/about?fields=user(displayName,emailAddress)")).user;
-      store.set("flps.user", state.user);
-    }
+    const me = (await api("/about?fields=user(displayName,emailAddress)")).user;
+    if (state.user && state.user.emailAddress !== me.emailAddress) await clearLibrary();   // other account
+    state.user = me; store.set("flps.user", me);
     const fq = encodeURIComponent(`name='${FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-    const folder = (await api(`/files?q=${fq}&fields=files(id)`)).files[0];
-    if (!folder) { state.tracks = []; store.set("flps.tracks", []); setStatus(""); renderAll("nofolder"); return; }
-    const q = encodeURIComponent(`'${folder.id}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
-    const fields = "nextPageToken,files(id,name,mimeType,modifiedTime,size,md5Checksum,appProperties)";
-    let files = [], page = "";
-    do {
-      const r = await api(`/files?q=${q}&orderBy=modifiedTime desc&pageSize=200&fields=${fields}${page ? "&pageToken=" + page : ""}`);
-      files.push(...r.files); page = r.nextPageToken || "";
-    } while (page);
+    const folders = (await api(`/files?q=${fq}&fields=files(id)&pageSize=50`)).files || [];
+    let files = [];
+    if (folders.length) {
+      const inAny = folders.map((f) => `'${f.id}' in parents`).join(" or ");
+      const q = encodeURIComponent(`(${inAny}) and trashed=false and mimeType!='application/vnd.google-apps.folder'`);
+      const fields = "nextPageToken,files(id,name,mimeType,modifiedTime,size,md5Checksum,appProperties)";
+      let page = "";
+      do {
+        const r = await api(`/files?q=${q}&orderBy=modifiedTime desc&pageSize=200&fields=${fields}${page ? "&pageToken=" + page : ""}`);
+        files.push(...r.files); page = r.nextPageToken || "";
+      } while (page);
+    }
     state.tracks = files.map(toTrack);
     store.set("flps.tracks", state.tracks);
     if (state.current) state.current = state.tracks.find((t) => t.id === state.current.id) || state.current;
     await loadOfflineSet();
+    await pruneOffline();
     setStatus("");
     renderAll();
+    syncOffline();
   } catch (e) {
     if (e instanceof AuthError) { setStatus(""); renderAll(); }
-    else setStatus("Can't reach Google Drive right now. Showing your saved list.");
+    else setStatus("Can't reach Google Drive right now. Showing the tracks on this phone.");
+  } finally {
+    refreshing = false;
   }
 }
 
-/* ---------------------------------------------------------- offline audio */
+/* ------------------------------------------- tracks kept on this phone --
+   Audio lives in Cache Storage under a made-up URL per track version. */
 const cacheKey = (id, ver) => `${location.origin}/__audio/${id}/${encodeURIComponent(ver)}`;
+const parseKey = (url) => { const m = new URL(url).pathname.match(/\/__audio\/([^/]+)\/(.+)$/); return m && { id: m[1], ver: decodeURIComponent(m[2]) }; };
 async function loadOfflineSet() {
   state.offline.clear();
   if (!("caches" in window)) return;
   const cache = await caches.open(AUDIO_CACHE);
   for (const req of await cache.keys()) {
-    const m = new URL(req.url).pathname.match(/^\/__audio\/([^/]+)\/(.+)$/);
-    if (m) state.offline.add(`${m[1]}:${decodeURIComponent(m[2])}`);
+    const k = parseKey(req.url);
+    if (k) state.offline.add(`${k.id}:${k.ver}`);
   }
 }
 const isOffline = (t) => state.offline.has(`${t.id}:${t.ver}`);
 
-async function trackBlob(t) {
+async function pruneOffline() {       // forget tracks that were deleted from Drive
+  if (!("caches" in window)) return;
+  const keep = new Set(state.tracks.map((t) => t.id));
+  const cache = await caches.open(AUDIO_CACHE);
+  for (const req of await cache.keys()) {
+    const k = parseKey(req.url);
+    if (k && !keep.has(k.id)) { await cache.delete(req); state.offline.delete(`${k.id}:${k.ver}`); }
+  }
+}
+
+let storageFull = false;
+const inflight = new Map();
+function trackBlob(t) {               // one download per track version, even if asked twice at once
+  const k = `${t.id}:${t.ver}`;
+  if (!inflight.has(k)) inflight.set(k, fetchTrack(t).finally(() => inflight.delete(k)));
+  return inflight.get(k);
+}
+async function fetchTrack(t) {
   const cache = "caches" in window ? await caches.open(AUDIO_CACHE) : null;
   const key = cacheKey(t.id, t.ver);
   const hit = cache && await cache.match(key);
   if (hit) return hit.blob();
   const blob = await (await api(`/files/${t.id}?alt=media`, true)).blob();
   if (cache) {
-    for (const req of await cache.keys()) {          // drop older versions of this track
-      if (new URL(req.url).pathname.startsWith(`/__audio/${t.id}/`)) await cache.delete(req);
+    try {
+      await cache.put(key, new Response(blob, { headers: { "Content-Type": t.mime } }));
+      for (const req of await cache.keys()) {        // drop older versions of this track
+        const k = parseKey(req.url);
+        if (k && k.id === t.id && k.ver !== t.ver) { await cache.delete(req); state.offline.delete(`${k.id}:${k.ver}`); }
+      }
+      state.offline.add(`${t.id}:${t.ver}`);
+    } catch (e) {
+      if (e && e.name === "QuotaExceededError") storageFull = true;
     }
-    await cache.put(key, new Response(blob, { headers: { "Content-Type": t.mime } }));
-    [...state.offline].filter((k) => k.startsWith(t.id + ":")).forEach((k) => state.offline.delete(k));
-    state.offline.add(`${t.id}:${t.ver}`);
   }
   return blob;
 }
 
-async function saveAllOffline() {
-  closeMenu();
-  const todo = state.tracks.filter((t) => !isOffline(t));
-  if (!todo.length) { toast("Every track is already saved for offline."); return; }
-  let done = 0;
-  for (const t of todo) {
-    setStatus(`Saving for offline: ${done + 1} of ${todo.length}`);
-    try { await trackBlob(t); done++; renderList(); }
-    catch (e) { if (e instanceof AuthError) { toast("Sign in again to keep saving."); break; } }
+let syncing = false, syncAgain = false;
+async function syncOffline() {
+  if (!keepAll() || !tokenValid() || !("caches" in window)) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; storageFull = false;
+  try {
+    do {
+      syncAgain = false;
+      const todo = state.tracks.filter((t) => !isOffline(t));
+      for (let i = 0; i < todo.length; i++) {
+        const t = todo[i];
+        if (!tokenValid() || !keepAll()) break;
+        if (!state.tracks.some((x) => x.id === t.id && x.ver === t.ver)) continue;   // changed meanwhile
+        setStatus(`Saving tracks to this phone: ${i + 1} of ${todo.length}`);
+        try { await trackBlob(t); renderList(); }
+        catch (e) { if (e instanceof AuthError) break; }
+        if (storageFull) { toast("This phone is out of space for more tracks."); syncAgain = false; break; }
+      }
+    } while (syncAgain);
+  } finally {
+    syncing = false; setStatus(""); renderList(); renderStorage();
   }
-  setStatus("");
-  toast(`Saved ${done} track${done === 1 ? "" : "s"} for offline.`);
+}
+
+async function renderStorage() {
+  const el = $("storageInfo");
+  if (!state.tracks.length) { el.textContent = ""; return; }
+  const n = state.tracks.filter(isOffline).length;
+  let used = "";
+  try { const e = await navigator.storage?.estimate?.(); if (e?.usage) used = ` · ${mb(e.usage)}`; } catch {}
+  el.textContent = `${n} of ${state.tracks.length} tracks saved on this phone${used}`;
+}
+function askToKeepStorage() {         // stops the browser from clearing saved tracks when space runs low
+  navigator.storage?.persist?.().catch(() => {});
 }
 
 /* ---------------------------------------------------------------- player */
@@ -467,8 +572,8 @@ function unlockAudio() {
   audio.src = silentWav(); audio.play().then(() => audio.pause()).catch(() => {});
 }
 
-async function play(t, rev = null) {
-  unlockAudio();
+async function play(t, rev = null, { autoplay = true, at = 0 } = {}) {
+  if (autoplay) unlockAudio();
   if (state.current?.id !== t.id) { state.revisions = []; }
   state.current = t; state.rev = rev; state.loading = true;
   renderPlayer(); renderList();
@@ -480,15 +585,25 @@ async function play(t, rev = null) {
     objectUrl = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: t.mime }));
     audio.src = objectUrl;
     audio.dataset.track = loadedKey(t, rev);
+    if (at > 0) audio.addEventListener("loadedmetadata", () => { audio.currentTime = Math.min(at, audio.duration || at); }, { once: true });
     state.seen[t.id] = t.modified; store.set("flps.seen", state.seen);
     setMediaSession(t);
-    await audio.play().catch(() => {});      // if blocked, the play button still works
+    if (autoplay) await audio.play().catch(() => {});      // if blocked, the play button still works
   } catch (e) {
-    toast(e instanceof AuthError ? "Sign in to play tracks that aren't saved offline." : "Couldn't load this track. Check your connection.");
+    if (autoplay) toast(e instanceof AuthError ? "This track isn't on your phone yet. Sign in to get it." : "Couldn't load this track. Check your connection.");
   } finally {
     state.loading = false; renderPlayer(); renderList();
   }
   if ($("sheet").classList.contains("open")) loadRevisions();
+}
+// Before leaving for Google sign-in, remember what was playing so it's back afterwards.
+function rememberPlayback() {
+  if (state.current) session.set("flps.resume", { id: state.current.id, t: audio.currentTime || 0, rev: state.rev });
+}
+async function restorePlayback() {
+  const r = session.take("flps.resume");
+  const t = r && state.tracks.find((x) => x.id === r.id);
+  if (t) await play(t, r.rev, { autoplay: false, at: r.t });
 }
 
 const loadedKey = (t, rev) => t.id + ":" + (rev ? rev.id : "latest");
@@ -554,23 +669,29 @@ function visibleTracks() {
   return list;
 }
 
+function downloadButtons() {
+  return `<div class="dl"><a class="btn ghost" href="${DOWNLOAD_MAC}">Mac app</a><a class="btn ghost" href="${DOWNLOAD_WINDOWS}">Windows app</a></div>
+    <p class="fine"><a href="${DOWNLOAD_MAC_INTEL}">Intel Mac version</a></p>`;
+}
+
 function renderList() {
   const list = visibleTracks();
+  const canFetch = tokenValid() && navigator.onLine;
   $("count").textContent = state.tracks.length ? state.tracks.length : "";
   $("list").innerHTML = list.map((t) => {
     const fresh = state.seen[t.id] !== t.modified;
     const cur = state.current?.id === t.id;
-    return `<li><button class="track" data-id="${t.id}" aria-current="${cur}">
+    const here = isOffline(t);
+    return `<li><button class="track${!here && !canFetch ? " away" : ""}" data-id="${esc(t.id)}" aria-current="${cur}">
       <span class="name">${esc(t.title)}</span>
       <span class="meta"><span>Saved ${ago(t.saved)}</span><span>${mb(t.size)}</span></span>
-      <span class="side">${isOffline(t) ? '<span class="saved">Offline</span>' : ""}${fresh ? '<span class="fresh" title="New version"></span>' : ""}</span>
+      <span class="side">${here ? "" : '<span class="saved">Not on phone</span>'}${fresh ? '<span class="fresh" title="New version"></span>' : ""}</span>
     </button></li>`;
   }).join("");
   const empty = $("empty");
   if (!state.tracks.length) {
     empty.hidden = false;
-    empty.innerHTML = `<h2>No tracks yet</h2><p>Install FL Phone Sync on your computer and sign in with ${esc(state.user?.emailAddress || "this Google account")}. The next project you save in FL Studio appears here.</p>
-      <div class="dl"><a class="btn ghost" href="${DOWNLOAD_WINDOWS}">Windows app</a><a class="btn ghost" href="${DOWNLOAD_MAC}">Mac app</a></div>`;
+    empty.innerHTML = `<h2>No tracks yet</h2><p>Install FL Phone Sync on your computer and sign in with ${esc(state.user?.emailAddress || "this Google account")}. The next project you save in FL Studio appears here.</p>` + downloadButtons();
   } else if (!list.length) {
     empty.hidden = false;
     empty.innerHTML = `<p>No track matches “${esc(state.query)}”.</p>`;
@@ -612,18 +733,18 @@ function renderVersions() {
   box.innerHTML = `<h3>Versions</h3><p>Google Drive keeps older uploads for about 30 days.</p>` +
     revs.map((r, i) => {
       const cur = i === 0 ? !state.rev : state.rev?.id === r.id;
-      return `<button data-rev="${r.id}" aria-current="${cur}"><span>${i === 0 ? "Latest" : new Date(r.modifiedTime).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><span>${ago(r.modifiedTime)}</span></button>`;
+      return `<button data-rev="${esc(r.id)}" aria-current="${cur}"><span>${i === 0 ? "Latest" : new Date(r.modifiedTime).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span><span>${ago(r.modifiedTime)}</span></button>`;
     }).join("");
 }
 
-function renderAll(reason) {
+function renderAll() {
   renderList(); renderPlayer();
-  $("banner").hidden = tokenValid() || !state.user;
+  $("banner").hidden = tokenValid() || !state.user || !HAS_KEYS;
   $("avatar").textContent = (state.user?.displayName || state.user?.emailAddress || "?").trim()[0].toUpperCase();
 }
 
 function setupDownloads() {
-  $("dlWin").href = DOWNLOAD_WINDOWS; $("dlMac").href = DOWNLOAD_MAC;
+  $("dlWin").href = DOWNLOAD_WINDOWS; $("dlMac").href = DOWNLOAD_MAC; $("dlMacIntel").href = DOWNLOAD_MAC_INTEL;
   const ua = navigator.userAgent;
   const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
   if (/Windows/.test(ua)) $("dlWin").setAttribute("aria-current", "true");
@@ -636,18 +757,26 @@ function setupDownloads() {
 function route() {
   const known = state.user || state.tracks.length;
   $("welcome").hidden = !!known; $("library").hidden = !known;
-  if (CLIENT_ID.startsWith("PASTE_")) {
+  if (!HAS_KEYS) {
     const n = $("setupNote"); n.hidden = false;
-    n.textContent = "Setup needed: add your Google Web client ID at the top of index.html.";
+    n.textContent = "Setup needed: the Google client ID isn't added yet (README step 3).";
   }
   if (known) renderAll();
 }
 function showLibrary() { $("welcome").hidden = true; $("library").hidden = false; renderAll(); }
 
 let toastTimer;
-function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 3200); }
+function toast(msg) { const el = $("toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), 3600); }
 function setStatus(msg) { $("status").textContent = msg; }
-function openMenu() { $("who").textContent = state.user ? `Signed in as ${state.user.emailAddress}` : "Not signed in"; $("signOut").hidden = !state.user; $("menu").classList.add("open"); }
+function renderMenu() {
+  $("who").textContent = state.user ? `Signed in as ${state.user.emailAddress}` : "Not signed in";
+  $("signOut").hidden = !state.user;
+  $("switchAcct").hidden = !HAS_KEYS;
+  $("keepAllState").textContent = keepAll() ? "On" : "Off";
+  $("keepAllBtn").setAttribute("aria-checked", keepAll());
+  renderStorage();
+}
+function openMenu() { renderMenu(); $("menu").classList.add("open"); }
 function closeMenu() { $("menu").classList.remove("open"); }
 function openSheet() { $("sheet").classList.add("open"); renderPlayer(); renderVersions(); loadRevisions(); }
 function closeSheet() { $("sheet").classList.remove("open"); }
@@ -660,18 +789,22 @@ function buildPads() {
 }
 
 document.addEventListener("pointerdown", unlockAudio, { once: true });
-$("signInBig").onclick = signIn;
-$("signInSmall").onclick = signIn;
+$("signInBig").onclick = () => signIn();
+$("signInSmall").onclick = () => signIn();
 $("avatar").onclick = openMenu;
 $("menu").onclick = (e) => { if (e.target === $("menu")) closeMenu(); };
-$("refreshBtn").onclick = async () => { closeMenu(); if (!tokenValid()) await signIn(); else refresh(); };
-$("offlineAll").onclick = saveAllOffline;
+$("refreshBtn").onclick = () => { closeMenu(); if (!tokenValid()) signIn(); else refresh(); };
+$("keepAllBtn").onclick = () => {
+  store.set("flps.keepAll", !keepAll()); renderMenu();
+  if (keepAll()) { askToKeepStorage(); syncOffline(); }
+};
+$("switchAcct").onclick = () => { closeMenu(); signIn(true); };
 $("signOut").onclick = signOut;
 $("search").oninput = (e) => { state.query = e.target.value; renderList(); };
 document.querySelectorAll(".sort button").forEach((b) => b.onclick = () => { state.sort = b.dataset.sort; store.set("flps.sort", state.sort); renderList(); });
 $("list").onclick = (e) => {
   const b = e.target.closest(".track"); if (!b) return;
-  const t = state.tracks.find((x) => x.id === b.dataset.id);
+  const t = state.tracks.find((x) => x.id === b.dataset.id); if (!t) return;
   if (state.current?.id === t.id && !state.rev && isLoaded()) togglePlay(); else play(t);
 };
 $("miniPlay").onclick = togglePlay; $("bigPlay").onclick = togglePlay;
@@ -686,14 +819,25 @@ $("versions").onclick = (e) => {
 ["play", "pause", "loadedmetadata", "emptied"].forEach((ev) => audio.addEventListener(ev, renderPlayer));
 audio.addEventListener("timeupdate", renderPads);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); closeMenu(); } });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && tokenValid()) refresh(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (tokenValid()) refresh(); else renderAll(); } });
+window.addEventListener("online", () => { renderList(); if (tokenValid()) refresh(); });
+window.addEventListener("offline", renderList);
 setInterval(() => { if (!document.hidden && tokenValid()) refresh(); }, 120000);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 buildPads();
 setupDownloads();
-loadOfflineSet().then(() => { route(); if (tokenValid()) refresh(); });
+const auth = takeAuthResponse();
+(async () => {
+  await loadOfflineSet();
+  route();
+  if (auth?.error) handleAuthError(auth);
+  if (auth?.ok) { askToKeepStorage(); showLibrary(); }
+  await restorePlayback();
+  if (tokenValid()) refresh();
+  else if (!(await trySilentSignIn())) renderAll();
+})();
 </script>
 </body>
 </html>

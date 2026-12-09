@@ -1,5 +1,6 @@
-# Tests the computer app on real Mac and Windows machines on every push.
-# Results: Actions tab -> "Test on Mac and Windows" -> latest run. Screenshots are under "Artifacts".
+# Tests the computer app on real Mac (Apple Silicon + Intel) and Windows machines on every push,
+# and checks the phone app's code. Results: Actions tab -> "Test on Mac and Windows" -> latest run.
+# Screenshots and the test-built Mac disk images are under "Artifacts".
 name: Test on Mac and Windows
 on:
   push:
@@ -10,16 +11,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest pyinstaller
@@ -34,11 +35,10 @@ jobs:
           mkdir -p "$FLPS_SCREENSHOT_DIR"
           python flsync.py --selftest
 
-      - name: 3. Build the app like a release
+      - name: 3. Build the app exactly like a release
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
-            pyinstaller --noconfirm --windowed --name "FL Phone Sync" --osx-bundle-identifier com.flphonesync.app \
-              --icon ../webapp/icons/icon-512.png --collect-all imageio_ffmpeg flsync.py
+            bash mac/build_app.sh 0.0.0
           else
             pyinstaller --noconfirm --onefile --windowed --name FL-Phone-Sync \
               --icon ../webapp/icons/icon-512.png --collect-all imageio_ffmpeg flsync.py
@@ -56,8 +56,37 @@ jobs:
           fi
           ls -la "$FLPS_SCREENSHOT_DIR"
 
-      - uses: actions/upload-artifact@v4
+      - name: 5. Package the Mac disk image (.dmg) and check what's inside
+        if: runner.os == 'macOS'
+        run: bash mac/make_dmg.sh "dist/FL-Phone-Sync-test-${{ matrix.os }}.dmg"
+
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots-${{ matrix.os }}
           path: screenshots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: test-dmg-${{ matrix.os }}
+          path: desktop/dist/*.dmg
+          retention-days: 7
+
+  phone-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Phone app code parses (page script, service worker, manifest)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("webapp/index.html", "utf8");
+            const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+            if (!scripts.length) throw new Error("no inline script found");
+            scripts.forEach((s) => new Function(s));
+            new Function(fs.readFileSync("webapp/sw.js", "utf8"));
+            const m = JSON.parse(fs.readFileSync("webapp/manifest.json", "utf8"));
+            for (const i of m.icons) if (!fs.existsSync("webapp/" + i.src)) throw new Error("missing " + i.src);
+            console.log("phone app OK");
+          '

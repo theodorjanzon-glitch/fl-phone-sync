@@ -137,7 +137,9 @@ def test_export_folder_upload_flac(setup, tmp_path):
 def test_autostart_on_and_off():
     engine.set_autostart(True)
     if engine.IS_MAC:
-        assert engine.MAC_AGENT.exists()
+        import plistlib
+        agent = plistlib.loads(engine.MAC_AGENT.read_bytes())
+        assert agent["RunAtLoad"] and agent["ProgramArguments"][-1] == "--minimized"
     elif engine.IS_WIN:
         import winreg
         k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run")
@@ -145,6 +147,62 @@ def test_autostart_on_and_off():
     engine.set_autostart(False)
     if engine.IS_MAC:
         assert not engine.MAC_AGENT.exists()
+    elif engine.IS_WIN:
+        with pytest.raises(FileNotFoundError):
+            winreg.QueryValueEx(k, engine.AUTOSTART_NAME)
+
+
+def test_mac_render_uses_dash_switches(setup, monkeypatch):
+    """FL for Mac treats "/R" as a file name; it needs -R -Ewav -F<folder>/."""
+    e, proj = setup
+    monkeypatch.setattr(engine, "IS_MAC", True)
+    cmd = engine.render_command("/Applications/FL Studio 2025.app/Contents/MacOS/OsxFL",
+                                pathlib.PurePosixPath("/tmp/flphonesync/render/Song.flp"))
+    assert cmd[1:] == ["-R", "-Ewav", "-F/tmp/flphonesync/render/"]
+    (proj / "Mac Song.flp").write_bytes(b"mac")
+    e._rescan(); run_due(e)
+    assert [u["title"] for u in e.drive.uploads] == ["Mac Song.m4a"]
+
+
+def test_failed_upload_retries_without_rendering_again(setup, monkeypatch):
+    e, proj = setup
+    renders = []
+    real_render = e._render
+    monkeypatch.setattr(e, "_render", lambda exe, p: renders.append(p) or real_render(exe, p))
+    real_upsert, calls = e.drive.upsert, []
+
+    def flaky_upsert(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("network down")
+        return real_upsert(*a, **kw)
+    e.drive.upsert = flaky_upsert
+    (proj / "Song.flp").write_bytes(b"x")
+    e._rescan(); run_due(e)
+    assert e.drive.uploads == [] and len(renders) == 1
+    e._rescan(); run_due(e)                            # next periodic check
+    assert len(e.drive.uploads) == 1 and len(renders) == 1
+    assert not list(engine.OUTBOX.glob("*"))           # outbox emptied after upload
+
+
+def test_build_without_google_keys_asks_for_setup(monkeypatch):
+    monkeypatch.setattr(engine.config, "GOOGLE_DESKTOP_CLIENT_ID", "")
+    monkeypatch.setattr(engine.config, "GOOGLE_DESKTOP_CLIENT_SECRET", "")
+    assert engine.client_config() is None
+    monkeypatch.setattr(engine.config, "GOOGLE_DESKTOP_CLIENT_ID", "123.apps.googleusercontent.com")
+    monkeypatch.setattr(engine.config, "GOOGLE_DESKTOP_CLIENT_SECRET", "s")
+    assert engine.client_config()["installed"]["client_id"] == "123.apps.googleusercontent.com"
+
+
+def test_finds_fl_binary_inside_mac_app(tmp_path):
+    import plistlib
+    app = tmp_path / "FL Studio 2025.app"
+    macos = app / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    for name in ("ilbridge", "FL Cloud Helper", "OsxFL"):
+        (macos / name).write_bytes(b"")
+    (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "OsxFL"}))
+    assert engine.resolve_fl_exe(str(app)) == str(macos / "OsxFL")
 
 
 def test_mac_turns_off_auto_render_when_fl_cant_render(setup, monkeypatch, tmp_path):

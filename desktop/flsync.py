@@ -15,7 +15,8 @@ from tkinter import filedialog, messagebox, ttk
 import segno
 
 import config
-from engine import APP_NAME, QUALITY, Engine, resolve_fl_exe, set_autostart
+from engine import (APP_NAME, IS_MAC, QUALITY, TOKEN_FILE, Engine, is_translocated, resolve_fl_exe,
+                    set_autostart)
 
 MAX_LOG_LINES = 300
 
@@ -33,9 +34,14 @@ class App:
                              account=lambda e: self.ui.put(("account", e)))
         self._build()
         self._show_account(None)
+        if TOKEN_FILE.exists():   # signed in before: reconnects by itself in a moment
+            self.signin_hint.configure(text="Reconnecting to your Google account...")
         self.engine.start()
         self._poll()
         root.protocol("WM_DELETE_WINDOW", self._hide)
+        if IS_MAC:
+            # clicking the Dock icon brings the window back after it was closed
+            root.createcommand("::tk::mac::ReopenApplication", self._show)
 
     # ------------------------------------------------------------ layout --
     def _build(self):
@@ -44,6 +50,11 @@ class App:
         style.configure("Status.TLabel", font=("TkDefaultFont", 12, "bold"))
         style.configure("Accent.TButton", font=("TkDefaultFont", 12, "bold"), padding=(18, 10))
 
+        if is_translocated():
+            ttk.Label(self.root, padding=(20, 12, 20, 0), foreground="#B3352E", wraplength=500, justify="left",
+                      text="Drag FL Phone Sync into your Applications folder and open it from there. "
+                           "Otherwise macOS won't let it start when your Mac starts."
+                      ).pack(fill="x")
         self.body = ttk.Frame(self.root, padding=20)
         self.body.pack(fill="both", expand=True)
 
@@ -255,6 +266,10 @@ class App:
         # Closing the window keeps syncing in the background; Quit is in Settings.
         self.root.iconify()
 
+    def _show(self, *_):
+        self.root.deiconify()
+        self.root.lift()
+
     def _quit(self):
         self.engine.shutdown()
         self.root.destroy()
@@ -278,8 +293,13 @@ class App:
                     if not self.email and ("failed" in val or "keys" in val):
                         self.signin_btn.state(["!disabled"])
                         self.signin_hint.configure(text=val)
+                    elif not self.email and val.startswith("Couldn't connect"):
+                        self.signin_hint.configure(text="Can't reach Google right now. Trying again every minute.")
                 elif kind == "status":
                     self.status_var.set(val)
+                    if not self.email and val == self.engine.drive.offline_hint \
+                            and self.signin_hint.cget("text").startswith("Reconnecting"):
+                        self.signin_hint.configure(text="")   # the saved sign-in expired: sign in again
                 elif kind == "account":
                     self._show_account(val)
         except queue.Empty:
@@ -319,7 +339,11 @@ def _selftest(root, app):
         try:
             from PIL import ImageGrab
             root.update()
-            ImageGrab.grab().save(os.path.join(shots, name))
+            bbox = None
+            if sys.platform.startswith("win"):   # just the app window, never the rest of the screen
+                x, y = root.winfo_rootx(), root.winfo_rooty()
+                bbox = (x, y, x + root.winfo_width(), y + root.winfo_height())
+            ImageGrab.grab(bbox=bbox, all_screens=bool(bbox)).save(os.path.join(shots, name))
         except Exception as e:
             print(f"screenshot {name} failed: {e}")
 
