@@ -13,12 +13,11 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: true
+# Upload and deploy are separate jobs (GitHub's recommended layout): deploying right after uploading
+# in the same job sometimes can't find the upload yet (actions/deploy-pages#451).
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - name: Insert Google key, download links and version
@@ -46,5 +45,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: webapp
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v5
